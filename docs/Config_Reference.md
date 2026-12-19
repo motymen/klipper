@@ -5081,6 +5081,9 @@ information on menu attributes available during template rendering.
 #name:
 #enable:
 #   See above for a description of these parameters.
+#status:
+#   Template rendered right-aligned on the first row of the list
+#   while the '..' exit entry is visible.
 
 #[menu some_list some_command]
 #type: command

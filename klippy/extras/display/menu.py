@@ -582,6 +582,10 @@ class MenuList(MenuContainer):
     def __init__(self, manager, config, **kwargs):
         super(MenuList, self).__init__(manager, config, **kwargs)
         self._viewport_top = 0
+        self._status_tpl = None
+        if config is not None and config.get('status', None) is not None:
+            self._status_tpl = manager.gcode_macro.load_template(
+                config, 'status')
 
         def _cb(el, context):
             el.manager.back()
@@ -655,6 +659,14 @@ class MenuList(MenuContainer):
                         y, self.manager.cols - slen, suffix, eventtime)
                 # next display row
                 y += 1
+            if self._status_tpl is not None and self._viewport_top == 0:
+                text = self.manager.asflat(
+                    self._status_tpl.render(self.get_context())).strip()
+                max_len = max(0, self.manager.cols - 3)
+                if text and max_len:
+                    text = text[:max_len]
+                    display.draw_text(0, self.manager.cols - len(text),
+                                      text, eventtime)
         except Exception:
             logging.exception('List drawing error')
 
