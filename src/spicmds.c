@@ -175,3 +175,55 @@ spidev_shutdown(void)
     }
 }
 DECL_SHUTDOWN(spidev_shutdown);
+
+
+/****************************************************************
+ * Display messages while in shutdown
+ ****************************************************************/
+
+// Allow the host to draw a message on a "4-wire" spi display (an spi
+// device plus a data/command pin) after a shutdown, so that the user
+// can see why the printer halted.  Only the configured spi device and
+// its data/command pin can be written - no other outputs are changed.
+
+struct spidev_display_s {
+    struct spidev_s *spi;
+    struct gpio_out dc_pin;
+    uint32_t dc_pin_id;
+    uint8_t flags;
+};
+
+enum { SDF_DC_READY = 1 };
+
+void
+command_config_spi_shutdown_display(uint32_t *args)
+{
+    struct spidev_s *spi = spidev_oid_lookup(args[1]);
+    struct spidev_display_s *sd = oid_alloc(
+        args[0], command_config_spi_shutdown_display, sizeof(*sd));
+    sd->spi = spi;
+    sd->dc_pin_id = args[2];
+}
+DECL_COMMAND(command_config_spi_shutdown_display,
+             "config_spi_shutdown_display oid=%c spi_oid=%c dc_pin=%u");
+
+void
+command_spi_shutdown_display_send(uint32_t *args)
+{
+    struct spidev_display_s *sd = oid_lookup(
+        args[0], command_config_spi_shutdown_display);
+    if (!sched_is_shutdown())
+        return;
+    uint8_t dc = !!args[1];
+    if (!(sd->flags & SDF_DC_READY)) {
+        sd->dc_pin = gpio_out_setup(sd->dc_pin_id, dc);
+        sd->flags |= SDF_DC_READY;
+    } else {
+        gpio_out_write(sd->dc_pin, dc);
+    }
+    uint8_t data_len = args[2];
+    uint8_t *data = command_decode_ptr(args[3]);
+    spidev_transfer(sd->spi, 0, data_len, data);
+}
+DECL_COMMAND_FLAGS(command_spi_shutdown_display_send, HF_IN_SHUTDOWN,
+                   "spi_shutdown_display_send oid=%c dc=%c data=%*s");

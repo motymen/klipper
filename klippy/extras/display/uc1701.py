@@ -14,6 +14,7 @@ TextGlyphs = { 'right_arrow': b'\x1a', 'degrees': b'\xf8' }
 
 class DisplayBase:
     def __init__(self, io, columns=128, x_offset=0):
+        self.io = io
         self.send = io.send
         # framebuffers
         self.columns = columns
@@ -107,6 +108,20 @@ class DisplayBase:
             self.write_text(x, y, char)
             return 1
         return 0
+    def setup_shutdown_send(self):
+        setup = getattr(self.io, 'setup_shutdown_send', None)
+        if setup is None:
+            return False
+        setup()
+        return True
+    def flush_in_shutdown(self):
+        for new_data, old_data, page in self.all_framebuffers:
+            old_data[:] = bytearray([~b & 0xff for b in new_data])
+        self.send = self.io.send_in_shutdown
+        try:
+            self.flush()
+        finally:
+            self.send = self.io.send
     def clear(self):
         zeros = bytearray(self.columns)
         for page in self.vram:
@@ -121,10 +136,28 @@ class SPI4wire:
         dc_pin = config.get(data_pin_name)
         self.mcu_dc = bus.MCU_bus_digital_out(self.spi.get_mcu(), dc_pin,
                                               self.spi.get_command_queue())
+        self.shutdown_oid = self.shutdown_send_cmd = None
     def send(self, cmds, is_data=False):
         self.mcu_dc.update_digital_out(is_data,
                                        reqclock=BACKGROUND_PRIORITY_CLOCK)
         self.spi.spi_send(cmds, reqclock=BACKGROUND_PRIORITY_CLOCK)
+    def setup_shutdown_send(self):
+        mcu = self.spi.get_mcu()
+        self.shutdown_oid = mcu.create_oid()
+        mcu.register_config_callback(self._build_shutdown_config)
+    def _build_shutdown_config(self):
+        mcu = self.spi.get_mcu()
+        mcu.add_config_cmd(
+            "config_spi_shutdown_display oid=%d spi_oid=%d dc_pin=%s"
+            % (self.shutdown_oid, self.spi.get_oid(), self.mcu_dc.get_pin()))
+        self.shutdown_send_cmd = mcu.lookup_command(
+            "spi_shutdown_display_send oid=%c dc=%c data=%*s",
+            cq=mcu.alloc_command_queue())
+    def send_in_shutdown(self, cmds, is_data=False):
+        if self.shutdown_send_cmd is None:
+            return
+        self.shutdown_send_cmd.send([self.shutdown_oid, not not is_data,
+                                     bytes(bytearray(cmds))])
 
 # IO wrapper for i2c bus
 class I2C:

@@ -343,6 +343,7 @@ class MCU_bus_digital_out:
         if pin_params['chip'] is not mcu:
             raise ppins.error("Pin %s must be on mcu %s" % (
                 pin_desc, mcu.get_name()))
+        self.pin = pin_params['pin']
         mcu.add_config_cmd("config_digital_out oid=%d pin=%s value=%d"
                            " default_value=%d max_duration=%d"
                            % (self.oid, pin_params['pin'], value, value, 0))
@@ -355,6 +356,8 @@ class MCU_bus_digital_out:
         return self.oid
     def get_mcu(self):
         return self.mcu
+    def get_pin(self):
+        return self.pin
     def get_command_queue(self):
         return self.cmd_queue
     def build_config(self):

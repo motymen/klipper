@@ -4634,6 +4634,16 @@ lcd_type:
 #   controls the content of the screen (see the "display_data" section
 #   for more information). The default is _default_20x4 for hd44780 or
 #   aip31068_spi displays and _default_16x4 for other displays.
+#show_shutdown_reason: False
+#   If set to True, the display shows "PRINTER HALTED" and a short
+#   reason after the printer enters a shutdown state. Only the display
+#   is written while in shutdown; no other outputs are changed. Only
+#   supported on uc1701, ssd1306 and sh1106 displays connected via SPI.
+#   The default is False.
+#shutdown_hint:
+#   Optional text to show on the bottom line of the shutdown message
+#   (eg, "Hold STOP 2s"). If not set, that line is also used for the
+#   reason.
 #menu_timeout:
 #   Timeout for menu. Being inactive this amount of seconds will
 #   trigger menu exit or return to root menu when having autorun

@@ -5,7 +5,7 @@
 # Copyright (C) 2018  Eric Callahan <arksine.code@gmail.com>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import logging, os, ast
+import logging, os, ast, re, textwrap
 from . import aip31068_spi, hd44780, st7920, uc1701, menu
 
 # Normal time between each screen redraw
@@ -174,6 +174,53 @@ def lookup_display_templates(config):
         printer.add_object("display_template", dt)
     return dt
 
+######################################################################
+# Shutdown message
+######################################################################
+
+SHUTDOWN_DRAW_DELAYS = [.250, 2.]
+SHUTDOWN_HEADER = "PRINTER HALTED"
+SHUTDOWN_HEATER_NAMES = {'heater_bed': "Bed", 'extruder': "Hotend"}
+
+def shutdown_reason(msg):
+    lines = [l.strip() for l in (msg or "").strip().split('\n')]
+    first = lines[0] if lines else ""
+    m = re.match(r"Heater (\S+) not heating at expected rate", first)
+    if m is not None:
+        name = SHUTDOWN_HEATER_NAMES.get(m.group(1), m.group(1))
+        return "%s not heating as expected" % (name,)
+    if first.startswith("Shutdown due to M112"):
+        return "Emergency stop (M112)"
+    m = re.match(r"TMC '([^']+)' (.*)", first)
+    if m is not None:
+        flags = re.findall(r"\(([A-Za-z0-9_]+)!\)", m.group(2))
+        if flags:
+            return "TMC %s: %s" % (m.group(1), " ".join(flags))
+        return "TMC %s error" % (m.group(1),)
+    m = re.match(r"MCU '([^']+)' shutdown: (.*)", first)
+    if m is not None:
+        reason = m.group(2)
+        if reason == "ADC out of range":
+            reason = "Temp sensor out of range"
+        if m.group(1) == 'mcu':
+            return reason
+        return "%s: %s" % (m.group(1), reason)
+    m = re.match(r"MCU '([^']+)' spontaneous restart", first)
+    if m is not None:
+        return "MCU %s reset" % (m.group(1),)
+    if first.startswith("Lost communication with MCU"):
+        return "Lost connection to MCU"
+    return first or "Unknown error"
+
+def format_shutdown_message(msg, hint, columns, rows):
+    reason_rows = max(0, rows - 1 - (1 if hint else 0))
+    reason = textwrap.wrap(shutdown_reason(msg), columns)[:reason_rows]
+    lines = [SHUTDOWN_HEADER[:columns]] + reason
+    if hint and rows > 1:
+        lines += [""] * (rows - 1 - len(lines))
+        lines.append(hint[:columns])
+    return lines
+
 class PrinterLCD:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -199,6 +246,18 @@ class PrinterLCD:
         self.show_data_group = self.display_data_groups.get(dgroup)
         if self.show_data_group is None:
             raise config.error("Unknown display_data group '%s'" % (dgroup,))
+        # Show the reason for a shutdown on the screen
+        self.show_shutdown_reason = config.getboolean('show_shutdown_reason',
+                                                      False)
+        self.shutdown_hint = config.get('shutdown_hint', '').strip()
+        self.shutdown_msg = None
+        if self.show_shutdown_reason:
+            setup = getattr(self.lcd_chip, 'setup_shutdown_send', None)
+            if setup is None or not setup():
+                raise config.error("show_shutdown_reason is not supported"
+                                   " with this lcd_type")
+            self.printer.register_event_handler("klippy:analyze_shutdown",
+                                                self.handle_analyze_shutdown)
         # Screen updating
         self.printer.register_event_handler("klippy:ready", self.handle_ready)
         self.screen_update_timer = self.reactor.register_timer(
@@ -219,8 +278,32 @@ class PrinterLCD:
         self.lcd_chip.init()
         # Start screen update timer
         self.reactor.update_timer(self.screen_update_timer, self.reactor.NOW)
+    # Shutdown message
+    def handle_analyze_shutdown(self, msg, details):
+        self.shutdown_msg = msg
+        self.reactor.update_timer(self.screen_update_timer, self.reactor.NEVER)
+        curtime = self.reactor.monotonic()
+        for delay in SHUTDOWN_DRAW_DELAYS:
+            self.reactor.register_timer(self.shutdown_draw_event,
+                                        curtime + delay)
+    def shutdown_draw_event(self, eventtime):
+        try:
+            columns, rows = self.lcd_chip.get_dimensions()
+            lines = format_shutdown_message(self.shutdown_msg,
+                                            self.shutdown_hint, columns, rows)
+            self.lcd_chip.clear()
+            for row, line in enumerate(lines[:rows]):
+                col = max(0, (columns - len(line)) // 2)
+                self.lcd_chip.write_text(col, row, line.encode('latin-1',
+                                                               'replace'))
+            self.lcd_chip.flush_in_shutdown()
+        except:
+            logging.exception("Error drawing shutdown message")
+        return self.reactor.NEVER
     # Screen updating
     def screen_update_event(self, eventtime):
+        if self.shutdown_msg is not None:
+            return self.reactor.NEVER
         if self.redraw_request_pending:
             self.redraw_request_pending = False
             self.redraw_time = eventtime + REDRAW_MIN_TIME
