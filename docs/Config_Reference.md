@@ -4634,6 +4634,14 @@ lcd_type:
 #   controls the content of the screen (see the "display_data" section
 #   for more information). The default is _default_20x4 for hd44780 or
 #   aip31068_spi displays and _default_16x4 for other displays.
+#show_gcode_errors: False
+#   If set to True, G-code error responses ("!!") are mirrored on the
+#   display as a momentary message. The default is False.
+#gcode_error_match:
+#   Optional case-insensitive substring filter for show_gcode_errors.
+#   When set, only matching error messages are shown on the display.
+#gcode_error_time: 2.0
+#   Duration in seconds to show each mirrored G-code error message.
 #menu_timeout:
 #   Timeout for menu. Being inactive this amount of seconds will
 #   trigger menu exit or return to root menu when having autorun

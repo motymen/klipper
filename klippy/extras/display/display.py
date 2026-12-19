@@ -5,13 +5,15 @@
 # Copyright (C) 2018  Eric Callahan <arksine.code@gmail.com>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import logging, os, ast
+import logging, os, ast, re, textwrap
 from . import aip31068_spi, hd44780, st7920, uc1701, menu
 
 # Normal time between each screen redraw
 REDRAW_TIME = 0.500
 # Minimum time between screen redraws
 REDRAW_MIN_TIME = 0.100
+GCODE_ERROR_PREFIX = re.compile(
+    r"^Error evaluating '[^']*':\s*(?:\w+\.)*\w+:\s*")
 
 LCD_chips = {
     'st7920': st7920.ST7920, 'emulated_st7920': st7920.EmulatedST7920,
@@ -174,6 +176,26 @@ def lookup_display_templates(config):
         printer.add_object("display_template", dt)
     return dt
 
+def _wrap_lines(text, columns):
+    lines = []
+    for part in text.split('\n'):
+        part = part.strip()
+        if not part:
+            continue
+        lines.extend(textwrap.wrap(part, columns) or [part[:columns]])
+    return lines
+
+def fit_momentary_text(text, columns, rows):
+    lines = _wrap_lines(text, columns)
+    if len(lines) <= rows:
+        return lines
+    lines = _wrap_lines(re.sub(r'\s*\([^)]*\)', '', text), columns)
+    if len(lines) <= rows:
+        return lines
+    lines = lines[:rows]
+    lines[-1] = lines[-1][:max(1, columns - 3)] + '...'
+    return lines
+
 class PrinterLCD:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -205,6 +227,14 @@ class PrinterLCD:
             self.screen_update_event)
         self.redraw_request_pending = False
         self.redraw_time = 0.
+        # Opt-in momentary display of matching G-code error messages
+        self.momentary_msg = None
+        self.momentary_until = 0.
+        self.show_gcode_errors = config.getboolean('show_gcode_errors', False)
+        self.gcode_error_match = config.get('gcode_error_match',
+                                            '').strip().lower()
+        self.gcode_error_time = config.getfloat('gcode_error_time', 2.,
+                                                above=0.)
         # Register g-code commands
         gcode = self.printer.lookup_object("gcode")
         gcode.register_mux_command('SET_DISPLAY_GROUP', 'DISPLAY', name,
@@ -213,18 +243,48 @@ class PrinterLCD:
         if name == 'display':
             gcode.register_mux_command('SET_DISPLAY_GROUP', 'DISPLAY', None,
                                        self.cmd_SET_DISPLAY_GROUP)
+        if self.show_gcode_errors:
+            gcode.register_output_handler(self.handle_gcode_output)
     def get_dimensions(self):
         return self.lcd_chip.get_dimensions()
     def handle_ready(self):
         self.lcd_chip.init()
         # Start screen update timer
         self.reactor.update_timer(self.screen_update_timer, self.reactor.NOW)
+    def handle_gcode_output(self, msg):
+        if not msg.startswith('!!'):
+            return
+        text = msg[2:].strip()
+        m = GCODE_ERROR_PREFIX.match(text)
+        if m is not None:
+            text = text[m.end():]
+        if (self.gcode_error_match
+                and self.gcode_error_match not in text.lower()):
+            return
+        self.momentary_msg = text
+        self.momentary_until = self.reactor.monotonic() + self.gcode_error_time
+        self.reactor.update_timer(self.screen_update_timer, self.reactor.NOW)
+    def draw_momentary(self, eventtime):
+        columns, rows = self.lcd_chip.get_dimensions()
+        lines = fit_momentary_text(str(self.momentary_msg), columns, rows)
+        top = max(0, (rows - len(lines)) // 2)
+        for i, line in enumerate(lines):
+            line = line[:columns]
+            col = max(0, (columns - len(line)) // 2)
+            self.lcd_chip.write_text(col, top + i,
+                                     line.encode('latin-1', 'replace'))
     # Screen updating
     def screen_update_event(self, eventtime):
         if self.redraw_request_pending:
             self.redraw_request_pending = False
             self.redraw_time = eventtime + REDRAW_MIN_TIME
         self.lcd_chip.clear()
+        if self.momentary_msg is not None:
+            if eventtime < self.momentary_until:
+                self.draw_momentary(eventtime)
+                self.lcd_chip.flush()
+                return eventtime + REDRAW_MIN_TIME
+            self.momentary_msg = None
         # update menu component
         if self.menu is not None:
             ret = self.menu.screen_update_event(eventtime)
