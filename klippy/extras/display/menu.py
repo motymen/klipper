@@ -4,7 +4,7 @@
 # Copyright (C) 2020  Janar Sööt <janar.soot@gmail.com>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import os, logging, ast, re
+import os, logging, ast, re, shlex
 from string import Template
 from . import menu_keys
 
@@ -662,6 +662,9 @@ class MenuList(MenuContainer):
 class MenuVSDList(MenuList):
     def __init__(self, manager, config, **kwargs):
         super(MenuVSDList, self).__init__(manager, config, **kwargs)
+        self._confirm = False
+        if config is not None:
+            self._confirm = config.getboolean('confirm', False)
 
     def _populate(self):
         super(MenuVSDList, self)._populate()
@@ -669,8 +672,37 @@ class MenuVSDList(MenuList):
         if sdcard is not None:
             files = sdcard.get_file_list()
             for fname, fsize in files:
-                self.insert_item(self.manager.menuitem_from(
-                    'command', name=repr(fname), gcode='M23 /%s' % str(fname)))
+                if self._confirm:
+                    self.insert_item(MenuVSDConfirm(self.manager, fname))
+                else:
+                    self.insert_item(self.manager.menuitem_from(
+                        'command', name=repr(fname),
+                        gcode='M23 /%s' % str(fname)))
+
+
+class MenuVSDConfirm(MenuList):
+    """Asks Print/Back before starting one virtual_sdcard file"""
+    def __init__(self, manager, fname):
+        super(MenuVSDConfirm, self).__init__(manager, None, name=repr(fname))
+        self._fname = fname
+
+    def _populate(self):
+        # skip MenuList._populate so no '..' is added above the file name
+        MenuContainer._populate(self)
+        self._viewport_top = 0
+        self.insert_item(self.manager.menuitem_from(
+            'command', name=repr(self._fname)))
+
+        def do_print(el, context):
+            el.manager.exit()
+            return 'SDCARD_PRINT_FILE FILENAME=%s' % (shlex.quote(self._fname),)
+
+        def do_back(el, context):
+            el.manager.back()
+        self.insert_item(self.manager.menuitem_from(
+            'command', name="'Print'", gcode=do_print))
+        self.insert_item(self.manager.menuitem_from(
+            'command', name="'Back'", gcode=do_back))
 
 
 menu_items = {

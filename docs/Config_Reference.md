@@ -5082,6 +5082,16 @@ information on menu attributes available during template rendering.
 #enable:
 #   See above for a description of these parameters.
 
+#[menu some_list]
+#type: vsdlist
+#name:
+#enable:
+#   See above for a description of these parameters.
+#confirm: False
+#   When True, selecting a file opens a submenu showing the file name
+#   with Print and Back entries. Print runs SDCARD_PRINT_FILE
+#   FILENAME=<file> and exits the menu. The default is False.
+
 #[menu some_list some_command]
 #type: command
 #name:
