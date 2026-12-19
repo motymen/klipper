@@ -13,9 +13,17 @@ class GCodeButton:
         self.pin = config.get('pin')
         self.last_state = 0
         buttons = self.printer.load_object(config, "buttons")
+        restart_time = config.getfloat('shutdown_restart_time', None,
+                                       above=0.)
         if config.get('analog_range', None) is None:
             buttons.register_debounce_button(self.pin, self.button_callback
                                              , config)
+            if restart_time is not None:
+                buttons.register_shutdown_button(self.pin, restart_time,
+                                                 self.shutdown_callback)
+        elif restart_time is not None:
+            raise config.error("shutdown_restart_time is not supported"
+                               " with analog_range")
         else:
             amin, amax = config.getfloatlist('analog_range', count=2)
             pullup = config.getfloat('analog_pullup_resistor', 4700., above=0.)
@@ -46,6 +54,11 @@ class GCodeButton:
             self.gcode.run_script(commands)
         except:
             logging.exception("Script running error")
+
+    def shutdown_callback(self, eventtime):
+        logging.info("gcode_button %s: firmware restart from shutdown",
+                     self.name)
+        self.printer.request_exit('firmware_restart')
 
     def get_status(self, eventtime=None):
         if self.last_state:

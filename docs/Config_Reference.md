@@ -3649,6 +3649,13 @@ pin:
 #   A period of time in seconds to debounce events prior to running the
 #   button gcode. If the button is pressed and released during this
 #   delay, the entire button press is ignored. Default is 0.
+#shutdown_restart_time:
+#   If specified, holding the button down for this amount of time (in
+#   seconds) while the printer is in a "shutdown" state will issue a
+#   FIRMWARE_RESTART. The press_gcode and release_gcode are not run
+#   while in a shutdown state, so this can be used to recover from a
+#   shutdown without a host interface. This option is not available with
+#   analog_range. The default is to not enable this feature.
 ```
 
 ### [output_pin]

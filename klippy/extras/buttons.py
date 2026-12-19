@@ -84,6 +84,53 @@ class MCU_buttons:
 
 
 ######################################################################
+# Button tracking while in a shutdown state
+######################################################################
+
+SHUTDOWN_QUERY_TIME = .100
+
+class MCU_shutdown_button:
+    def __init__(self, printer, pin_params, hold_time, callback):
+        self.printer = printer
+        self.reactor = printer.get_reactor()
+        self.mcu = pin_params['chip']
+        self.pin = pin_params['pin']
+        self.pullup = pin_params['pullup']
+        self.invert = pin_params['invert']
+        self.hold_time = hold_time
+        self.hold_ticks = 0
+        self.callback = callback
+        self.triggered = False
+        self.mcu.register_config_callback(self.build_config)
+    def build_config(self):
+        self.oid = self.mcu.create_oid()
+        self.hold_ticks = self.mcu.seconds_to_clock(self.hold_time)
+        if self.hold_ticks >= 0x80000000:
+            raise self.printer.config_error(
+                "shutdown_restart_time too large for mcu clock")
+        rest_ticks = self.mcu.seconds_to_clock(SHUTDOWN_QUERY_TIME)
+        self.mcu.add_config_cmd(
+            "config_shutdown_button oid=%d pin=%s pull_up=%d invert=%d"
+            " rest_ticks=%d" % (self.oid, self.pin, self.pullup,
+                                self.invert, rest_ticks))
+        self.mcu.register_serial_response(
+            self.handle_shutdown_button_state,
+            "shutdown_button_state oid=%c held_ticks=%u", self.oid)
+    def handle_shutdown_button_state(self, params):
+        held_ticks = params['held_ticks']
+        self.reactor.register_async_callback(
+            (lambda et, ht=held_ticks: self._check_held(et, ht)))
+    def _check_held(self, eventtime, held_ticks):
+        if held_ticks < self.hold_ticks:
+            self.triggered = False
+            return
+        if self.triggered or not self.printer.is_shutdown():
+            return
+        self.triggered = True
+        self.callback(eventtime)
+
+
+######################################################################
 # ADC button tracking
 ######################################################################
 
@@ -287,6 +334,7 @@ class PrinterButtons:
         self.printer.load_object(config, 'query_adc')
         self.mcu_buttons = {}
         self.adc_buttons = {}
+        self.button_pins = {}
     def register_adc_button(self, pin, min_val, max_val, pullup, callback):
         adc_buttons = self.adc_buttons.get(pin)
         if adc_buttons is None:
@@ -318,6 +366,8 @@ class PrinterButtons:
             mcu = pin_params['chip']
             mcu_name = pin_params['chip_name']
             pin_params_list.append(pin_params)
+            share_name = "%s:%s" % (mcu_name, pin_params['pin'])
+            self.button_pins[share_name] = pin_params
         # Register pins and callback with the appropriate MCU
         mcu_buttons = self.mcu_buttons.get(mcu_name)
         if (mcu_buttons is None
@@ -335,6 +385,18 @@ class PrinterButtons:
             raise self.printer.config_error(
                 "%d steps per detent not supported" % steps_per_detent)
         self.register_buttons([pin1, pin2], re.encoder_callback)
+    def register_shutdown_button(self, pin, hold_time, callback):
+        ppins = self.printer.lookup_object('pins')
+        pin_params = ppins.parse_pin(pin, can_invert=True, can_pullup=True)
+        share_name = "%s:%s" % (pin_params['chip_name'], pin_params['pin'])
+        button_params = self.button_pins.get(share_name)
+        if button_params is None:
+            ppins.lookup_pin(pin, can_invert=True, can_pullup=True)
+        elif (button_params['invert'] != pin_params['invert']
+              or button_params['pullup'] != pin_params['pullup']):
+            raise ppins.error("Shared button pin %s must have same polarity"
+                              % (pin,))
+        MCU_shutdown_button(self.printer, pin_params, hold_time, callback)
     def register_button_push(self, pin, callback):
         def helper(eventtime, state, callback=callback):
             if state:
